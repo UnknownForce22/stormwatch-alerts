@@ -2,7 +2,7 @@
 // Caches the app shell (HTML/CSS/JS) for instant offline load
 // All weather API calls always go to network - never serve stale weather data
 
-const CACHE_NAME = 'stormwatch-v2';
+const CACHE_NAME = 'stormwatch-v3';
 const CACHE_URLS = [
   './index.html',
   './manifest.json'
@@ -60,7 +60,23 @@ self.addEventListener('fetch', function(event) {
     return;
   }
 
-  // App shell - cache first, fallback to network
+  // Pages - network first so updates show up immediately; cache only when offline
+  if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+    event.respondWith(
+      fetch(event.request).then(function(response) {
+        if (response.ok) {
+          var copy = response.clone();
+          caches.open(CACHE_NAME).then(function(cache) { cache.put(event.request, copy); });
+        }
+        return response;
+      }).catch(function() {
+        return caches.match(event.request).then(function(c) { return c || caches.match('./index.html'); });
+      })
+    );
+    return;
+  }
+
+  // Other app files - cache first, fallback to network
   event.respondWith(
     caches.match(event.request).then(function(cached) {
       return cached || fetch(event.request).then(function(response) {
