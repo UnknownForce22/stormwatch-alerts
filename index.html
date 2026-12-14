@@ -1316,7 +1316,8 @@ function showAlerts(){
 function initRadar(){
   radarMap=L.map('radarMap',{center:[gLat,gLon],zoom:7,zoomControl:true,attributionControl:false});
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:'dark-tiles'}).addTo(radarMap);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:19,zIndex:20}).addTo(radarMap);
+  // Labels/borders overlay on top of radar (Esri reference layer - no API key; CARTO now requires one)
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,zIndex:20,opacity:0.9}).addTo(radarMap);
 
   // Invalidate on ANY resize - covers window resize, fullscreen, panel changes
   if(window.ResizeObserver){
