@@ -61,7 +61,7 @@ header{padding:16px 0 12px;border-bottom:1px solid var(--border);}
 .abar.on{display:flex;align-items:center;gap:10px;}
 
 /* DEBUG */
-#dbg{display:none;margin-top:10px;padding:10px 14px;background:#0a0505;border:1px solid var(--danger);font-family:'Share Tech Mono',monospace;font-size:.62rem;color:#ff6680;line-height:2;letter-spacing:1px;}
+#dbg{display:none;margin:10px 0 14px;padding:10px 14px;background:#0a0505;border:1px solid var(--danger);font-family:'Share Tech Mono',monospace;font-size:.62rem;color:#ff6680;line-height:2;letter-spacing:1px;}
 
 /* GRIDS */
 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding-top:14px;}
@@ -296,7 +296,6 @@ footer{text-align:center;padding:22px 0;font-family:'Share Tech Mono',monospace;
     <button class="btn" id="alertBtn" style="display:none;border-color:var(--danger);color:var(--danger)" onclick="showAlerts()">&#9888; ACTIVE ALERT</button>
   </div>
   <div class="abar" id="abar" onclick="showAlerts()"><span style="font-size:1rem">&#9888;</span><span id="abarTxt"></span></div>
-  <div id="dbg"></div>
 </header>
 
 <!-- ROW 1: Current / CAPE / Tornado -->
@@ -609,6 +608,7 @@ footer{text-align:center;padding:22px 0;font-family:'Share Tech Mono',monospace;
 
 </div><!-- /wrap -->
 <div class="wrap">
+<div id="dbg"></div>
 <footer>
   STORMWATCH &mdash; LIVE DATA: OPEN-METEO GFS &bull; NWS FORECAST TEXT &bull; NEXRAD: IOWA STATE IEM &bull; ALERTS: NWS/NOAA<br>
   FOR REFERENCE ONLY &mdash; ALWAYS FOLLOW OFFICIAL NWS WARNINGS AND LOCAL EMERGENCY MANAGEMENT
