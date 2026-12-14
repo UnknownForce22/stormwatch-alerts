@@ -1790,7 +1790,6 @@ async function fetchSoundings(lt, ln) {
   // Iowa State serves sounding data as JSON - get nearest 12Z or 00Z launch
   var stations = [
     { id:'KOUN', name:'Norman OK',   lat:35.18, lon:-97.44 },
-    { id:'KLMN', name:'Lamont OK',   lat:36.69, lon:-97.49 },
     { id:'KDDC', name:'Dodge City',  lat:37.76, lon:-99.97 },
     { id:'KAMA', name:'Amarillo TX', lat:35.23, lon:-101.7 },
     { id:'KFWD', name:'Fort Worth',  lat:32.83, lon:-97.30 },
@@ -1842,13 +1841,17 @@ function renderSoundings(data, station) {
   var levels = profile.profile || profile.levels || [];
   var meta = profile;
 
-  // Extract key params
-  var srh01 = meta.srh01 || meta['srh_01km'] || '--';
-  var srh03 = meta.srh03 || meta['srh_03km'] || '--';
-  var sbcape = meta.sbcape || '--';
-  var sbcin = meta.sbcin || '--';
-  var mucape = meta.mucape || '--';
-  var lcl = meta.lcl_hght || '--';
+  // IEM raob.py only returns the raw profile, so derive the parameters ourselves
+  var calc = {};
+  try { calc = computeSoundingParams(levels) || {}; } catch(e) { console.warn('Sounding calc failed:', e); }
+  function pick(a, b){ return typeof a === 'number' ? a : (typeof b === 'number' && isFinite(b) ? b : '--'); }
+
+  var srh01 = pick(meta.srh01, calc.srh01);
+  var srh03 = pick(meta.srh03, calc.srh03);
+  var sbcape = pick(meta.sbcape, calc.sbcape);
+  var sbcin = pick(meta.sbcin, calc.sbcin);
+  var mucape = pick(meta.mucape, calc.mucape);
+  var lcl = pick(meta.lcl_hght, calc.lcl);
   var validTime = meta.valid || profile.valid || '--';
 
   document.getElementById('soundingMeta').innerHTML =
@@ -1886,6 +1889,114 @@ function renderSoundings(data, station) {
     var s3El = document.getElementById('srh3');
     if (s3El) { s3El.textContent = Math.round(srh03) + ' m\u00b2/s\u00b2 (REAL)'; }
   }
+}
+
+// ---- Derived sounding parameters from a raw RAOB profile -----------------
+// levels: [{pres(hPa), hght(m MSL), tmpc, dwpc, drct(deg), sknt(kt)}, ...]
+function computeSoundingParams(levels) {
+  var L = (levels || []).filter(function(l){
+    return l && isFinite(l.pres) && isFinite(l.hght) && l.tmpc != null && isFinite(l.tmpc);
+  }).sort(function(a,b){ return b.pres - a.pres; });
+  if (L.length < 5) return null;
+
+  var z0 = L[0].hght;
+  var G = 9.81, CP = 1005.7, RD = 287.04, LV = 2.501e6, EPS = 0.622;
+  function es(tc){ return 6.112 * Math.exp(17.67 * tc / (tc + 243.5)); }       // hPa
+  function mixr(tc, p){ var e = es(tc); return EPS * e / (p - e); }            // kg/kg
+  function interp(z, key){
+    for (var i = 0; i < L.length - 1; i++) {
+      var a = L[i], b = L[i+1];
+      if (z >= a.hght && z <= b.hght && a[key] != null && b[key] != null) {
+        var f = (z - a.hght) / ((b.hght - a.hght) || 1);
+        return a[key] + f * (b[key] - a[key]);
+      }
+    }
+    return null;
+  }
+  function envTv(z){
+    var t = interp(z, 'tmpc'), td = interp(z, 'dwpc'), p = interp(z, 'pres');
+    if (t == null || p == null) return null;
+    var r = td != null ? mixr(td, p) : 0;
+    return (t + 273.15) * (1 + 0.61 * r);
+  }
+
+  // Lift a parcel from height zs; returns {cape, cin, lclAgl}
+  function liftParcel(zs) {
+    var t = interp(zs, 'tmpc'), td = interp(zs, 'dwpc'), p = interp(zs, 'pres');
+    if (t == null || td == null || p == null) return null;
+    var r0 = mixr(td, p), Tk = t + 273.15, sat = false, lcl = null;
+    var cape = 0, cin = 0, foundLfc = false, dz = 25, ztop = L[L.length-1].hght;
+    for (var z = zs; z + dz <= ztop; z += dz) {
+      var pz = interp(z + dz, 'pres'); if (pz == null) break;
+      if (!sat) {
+        Tk -= (G / CP) * dz;
+        if (mixr(Tk - 273.15, pz) <= r0) { sat = true; lcl = z + dz - zs; }
+      } else {
+        var rs = mixr(Tk - 273.15, pz);
+        var gm = G * (1 + LV * rs / (RD * Tk)) / (CP + LV * LV * rs * EPS / (RD * Tk * Tk));
+        Tk -= gm * dz;
+      }
+      var rp = sat ? mixr(Tk - 273.15, pz) : r0;
+      var tvp = Tk * (1 + 0.61 * rp), tve = envTv(z + dz);
+      if (tve == null) break;
+      var b = G * (tvp - tve) / tve * dz;
+      if (b > 0 && sat) { foundLfc = true; cape += b; }
+      else if (!foundLfc) { cin += Math.min(b, 0); }
+    }
+    // No free convection at all: report CIN as 0 (SPC convention) instead of the whole column
+    return { cape: cape, cin: foundLfc ? cin : 0, lclAgl: lcl };
+  }
+
+  var sb = liftParcel(z0) || {};
+  var mu = 0;
+  var p0 = L[0].pres;
+  L.forEach(function(l){
+    if (l.pres >= p0 - 300 && l.dwpc != null) {
+      var r = liftParcel(l.hght);
+      if (r && r.cape > mu) mu = r.cape;
+    }
+  });
+
+  // Winds (m/s) -> Bunkers right-mover -> SRH
+  var W = L.filter(function(l){ return isFinite(l.drct) && isFinite(l.sknt); }).map(function(l){
+    var s = l.sknt * 0.514444, d = l.drct * Math.PI / 180;
+    return { z: l.hght - z0, u: -s * Math.sin(d), v: -s * Math.cos(d) };
+  });
+  function wind(zagl){
+    for (var i = 0; i < W.length - 1; i++) {
+      if (zagl >= W[i].z && zagl <= W[i+1].z) {
+        var f = (zagl - W[i].z) / ((W[i+1].z - W[i].z) || 1);
+        return { u: W[i].u + f * (W[i+1].u - W[i].u), v: W[i].v + f * (W[i+1].v - W[i].v) };
+      }
+    }
+    return null;
+  }
+  function meanWind(a, b){
+    var su = 0, sv = 0, n = 0;
+    for (var z = a; z <= b; z += 100) { var w = wind(z); if (w) { su += w.u; sv += w.v; n++; } }
+    return n ? { u: su / n, v: sv / n } : null;
+  }
+  var srh01 = null, srh03 = null;
+  var mw = meanWind(0, 6000), lo = meanWind(0, 500), hi = meanWind(5500, 6000);
+  if (mw && lo && hi) {
+    var shu = hi.u - lo.u, shv = hi.v - lo.v, mag = Math.sqrt(shu*shu + shv*shv) || 1;
+    var cx = mw.u + 7.5 * shv / mag, cy = mw.v - 7.5 * shu / mag;   // right-moving supercell
+    function srh(top){
+      var h = 0;
+      for (var z = 0; z < top; z += 100) {
+        var a = wind(z), b = wind(z + 100);
+        if (!a || !b) return null;
+        h += (b.u - cx) * (a.v - cy) - (a.u - cx) * (b.v - cy);
+      }
+      return h;
+    }
+    srh01 = srh(1000); srh03 = srh(3000);
+  }
+
+  return {
+    sbcape: sb.cape, sbcin: sb.cin, mucape: Math.max(mu, sb.cape || 0),
+    lcl: sb.lclAgl, srh01: srh01, srh03: srh03
+  };
 }
 
 function drawSoundingChart(levels) {
