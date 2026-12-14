@@ -414,13 +414,13 @@ footer{text-align:center;padding:22px 0;font-family:'Share Tech Mono',monospace;
 <!-- RADAR -->
 <div class="sdiv">Live NEXRAD Radar</div>
 <div class="panel s3" style="padding:14px;margin-bottom:2px">
-  <div class="pt">Live NEXRAD Radar &mdash; Animated <span class="src">RainViewer.com</span></div>
+  <div class="pt">Live NEXRAD Radar &mdash; Animated <span class="src">Iowa State IEM</span></div>
   <div class="radar-wrap-outer" id="radarOuter">
   <div id="radarMap"></div>
   <div class="rctrl">
     <div class="rtm" id="rtm">Loading radar...</div>
     <button class="rbtn act" id="rbRadar" onclick="setLayer('radar')">RADAR</button>
-    <button class="rbtn" id="rbSat" onclick="setLayer('sat')">SATELLITE</button>
+    <button class="rbtn" id="rbSat" style="display:none">SATELLITE</button>
     <button class="rbtn" id="rbPlay" onclick="togglePlay()">&#9654; ANIMATE</button>
     <label style="font-family:'Share Tech Mono',monospace;font-size:.58rem;color:var(--muted)">
       OPACITY <input type="range" min="20" max="100" value="70" style="width:60px;vertical-align:middle" oninput="setOp(this.value)">
@@ -610,7 +610,7 @@ footer{text-align:center;padding:22px 0;font-family:'Share Tech Mono',monospace;
 </div><!-- /wrap -->
 <div class="wrap">
 <footer>
-  STORMWATCH &mdash; LIVE DATA: OPEN-METEO GFS &bull; NWS FORECAST TEXT &bull; NEXRAD: RAINVIEWER &bull; ALERTS: NWS/NOAA<br>
+  STORMWATCH &mdash; LIVE DATA: OPEN-METEO GFS &bull; NWS FORECAST TEXT &bull; NEXRAD: IOWA STATE IEM &bull; ALERTS: NWS/NOAA<br>
   FOR REFERENCE ONLY &mdash; ALWAYS FOLLOW OFFICIAL NWS WARNINGS AND LOCAL EMERGENCY MANAGEMENT
 </footer>
 </div>
@@ -619,7 +619,7 @@ footer{text-align:center;padding:22px 0;font-family:'Share Tech Mono',monospace;
 <script>
 // ================================================================
 // STORMWATCH - All Live Data
-// APIs: Open-Meteo (weather+geocoding), NWS (forecast+alerts+stations), RainViewer (radar)
+// APIs: Open-Meteo (weather+geocoding), NWS (forecast+alerts+stations), Iowa State IEM NEXRAD (radar)
 // ================================================================
 
 var gLat=35.4676, gLon=-97.5164, gCity='Oklahoma City, OK';
@@ -689,8 +689,8 @@ async function boot(lt, ln, ct){
   catch(e){ dbgLog('NWS FORECAST FAILED: '+e.message,false); renderForecastFallback(); }
 
   setLoad(55,'LOADING NEXRAD RADAR...');
-  try{ await loadRadar(lt,ln); dbgLog('RAINVIEWER RADAR: OK',true); }
-  catch(e){ dbgLog('RAINVIEWER FAILED: '+e.message,false); }
+  try{ await loadRadar(lt,ln); dbgLog('IEM RADAR: OK',true); }
+  catch(e){ dbgLog('RADAR FAILED: '+e.message,false); }
 
   setLoad(72,'NWS STATION OBSERVATIONS...');
   try{ await fetchStations(lt,ln); dbgLog('NWS STATIONS: OK',true); }
@@ -1359,42 +1359,43 @@ function toggleRadarFS(){
   setTimeout(function(){ if(radarMap) radarMap.invalidateSize({animate:false}); }, 400);
 }
 
+// Iowa State IEM NEXRAD composite (base reflectivity, NWS colors) - free, no API key.
+// RainViewer dropped custom color schemes, nowcast and satellite on Jan 1 2026.
+var IEM_TILE='https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
+var radarLayers=[];
+
 async function loadRadar(lt,ln){
   if(radarMap){ radarMap.setView([lt,ln],7); radarMap.invalidateSize({animate:false}); }
-  var r=await fetch('https://api.rainviewer.com/public/weather-maps.json');
-  if(!r.ok) throw new Error('RainViewer '+r.status);
-  radarData=await r.json();
-  radarFrames=(radarData.radar.past||[]).concat(radarData.radar.nowcast||[]);
-  if(!radarFrames.length) throw new Error('No radar frames');
+  // 11 frames: 50 min ago -> now, every 5 min
+  radarFrames=[];
+  for(var m=50;m>=0;m-=5){ radarFrames.push(m); }
+  radarData={source:'IEM'};
+  // Preload all frames as hidden layers so animation doesn't flicker
+  radarLayers.forEach(function(l){ radarMap.removeLayer(l); });
+  radarLayers=radarFrames.map(function(m){
+    var name='nexrad-n0q-900913'+(m?'-m'+(m<10?'0':'')+m+'m':'');
+    return L.tileLayer(IEM_TILE+name+'/{z}/{x}/{y}.png',{opacity:0,zIndex:10,maxZoom:19}).addTo(radarMap);
+  });
   radarIdx=radarFrames.length-1;
   showFrame(radarIdx);
 }
 
 function showFrame(i){
-  if(!radarData||!radarFrames[i]) return;
-  var f=radarFrames[i];
-  if(radarLayer) radarMap.removeLayer(radarLayer);
-  radarLayer=L.tileLayer(radarData.host+f.path+'/256/{z}/{x}/{y}/4/1_1.png',{opacity:radarOp,zIndex:10}).addTo(radarMap);
-  var ts=new Date(f.time*1000);
-  var ago=Math.round((Date.now()/1000-f.time)/60);
-  var nc=i>=(radarData.radar.past||[]).length;
+  if(!radarLayers[i]) return;
+  radarLayers.forEach(function(l,j){ l.setOpacity(j===i?radarOp:0); });
+  radarLayer=radarLayers[i];
+  var ago=radarFrames[i];
+  var ts=new Date(Date.now()-ago*60000);
   document.getElementById('rtm').textContent=
-    (nc?'NOWCAST ':'OBS ')+ts.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})+
-    ' ('+ago+'min ago) | '+(i+1)+'/'+radarFrames.length;
+    'OBS ~'+ts.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})+
+    ' ('+(ago?ago+'min ago':'latest')+') | '+(i+1)+'/'+radarFrames.length;
 }
 
 function setLayer(m){
-  radarMode=m;
-  document.getElementById('rbRadar').className='rbtn'+(m==='radar'?' act':'');
-  document.getElementById('rbSat').className='rbtn'+(m==='sat'?' act':'');
-  if(m==='sat'){
-    var ir=(radarData&&radarData.satellite&&radarData.satellite.infrared)||[];
-    if(!ir.length) return;
-    var f=ir[ir.length-1];
-    if(radarLayer) radarMap.removeLayer(radarLayer);
-    radarLayer=L.tileLayer(radarData.host+f.path+'/256/{z}/{x}/{y}/0/0_0.png',{opacity:radarOp,zIndex:10}).addTo(radarMap);
-    document.getElementById('rtm').textContent='SATELLITE IR '+new Date(f.time*1000).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
-  } else { showFrame(radarIdx); }
+  // Satellite removed (RainViewer discontinued it); always show radar
+  radarMode='radar';
+  document.getElementById('rbRadar').className='rbtn act';
+  showFrame(radarIdx);
 }
 
 function togglePlay(){

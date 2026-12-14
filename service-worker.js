@@ -2,7 +2,7 @@
 // Caches the app shell (HTML/CSS/JS) for instant offline load
 // All weather API calls always go to network - never serve stale weather data
 
-const CACHE_NAME = 'stormwatch-v1';
+const CACHE_NAME = 'stormwatch-v2';
 const CACHE_URLS = [
   './index.html',
   './manifest.json'
